@@ -104,6 +104,12 @@ interface JourneyState {
   callAt?: number | null;
   /** Check-in calls rung so far for this check-in: 0, 1 or 2. */
   callsRung?: number;
+  /**
+   * After the duress PIN ended the trip: when the circle is told it will
+   * close, and when the server closes it (#55). Null or missing otherwise.
+   */
+  closeNoticeAt?: number | null;
+  closeAt?: number | null;
 }
 
 /** An update from a phone without this journey's live token. */
@@ -365,14 +371,12 @@ export class JourneyObject extends DurableObject<Bindings> {
 
     if (check === "duress") {
       this.raiseAlert(state, "duress", now);
+      // Nothing on the phone can close it without giving the PIN away, so the server does, later (#55).
+      state.closeAt = now + TIMERS.duressCloseMs;
+      state.closeNoticeAt = state.closeAt - TIMERS.duressCloseNoticeMs;
     } else {
       if (state.alert) state.outbox.push({ kind: "safe_now" });
-      state.status = "ended";
-      state.alert = null;
-      state.ladderAt = null;
-      // Location data is deleted when a journey ends (PRD, privacy). Saving to the journal comes with #32.
-      state.lastUpdate = null;
-      state.route = null;
+      closeJourney(state);
     }
 
     await this.save(state);
@@ -464,6 +468,22 @@ export class JourneyObject extends DurableObject<Bindings> {
     if (state.ladderAt != null && now >= state.ladderAt) {
       state.ladderAt = null;
       this.climb(state);
+    }
+
+    if (state.closeNoticeAt != null && now >= state.closeNoticeAt) {
+      state.closeNoticeAt = null;
+
+      if (state.closeAt != null && state.status !== "ended") {
+        state.outbox.push({ kind: "closing_soon", hours: Math.round((state.closeAt - now) / 3_600_000) });
+      }
+    }
+
+    if (state.closeAt != null && now >= state.closeAt) {
+      state.closeAt = null;
+      state.closeNoticeAt = null;
+      // A "closing soon" not sent yet would arrive after the trip closed, with a dead link.
+      state.outbox = state.outbox.filter((notice) => notice.kind !== "closing_soon");
+      closeJourney(state);
     }
 
     const call = this.nextCall(state, now);
@@ -778,9 +798,35 @@ function endedForPhone(state: JourneyState): boolean {
   return state.status === "ended" || state.shownStatus === "ended";
 }
 
-/** The journey's next timer: its deadline, the next check-in call or the alert's climb to the hotline, whichever comes first. */
+/**
+ * Ends the journey for everyone: the circle's links stop, and its location
+ * data is deleted (PRD, privacy). Saving to the journal comes with #32.
+ */
+function closeJourney(state: JourneyState): void {
+  state.status = "ended";
+  state.shownStatus = "ended";
+  state.alert = null;
+  state.ladderAt = null;
+  state.deadlineAt = null;
+  state.closeNoticeAt = null;
+  state.closeAt = null;
+  state.lastUpdate = null;
+  state.route = null;
+}
+
+/**
+ * The journey's next timer: its deadline, the next check-in call, the
+ * alert's climb to the hotline or closing a duress-ended trip, whichever
+ * comes first.
+ */
 function nextTimer(state: JourneyState): number | null {
-  const timers = [state.deadlineAt, state.ladderAt ?? null, state.callAt ?? null].filter((t): t is number => t !== null);
+  const timers = [
+    state.deadlineAt,
+    state.ladderAt ?? null,
+    state.callAt ?? null,
+    state.closeNoticeAt ?? null,
+    state.closeAt ?? null,
+  ].filter((t): t is number => t !== null);
 
   return timers.length > 0 ? Math.min(...timers) : null;
 }

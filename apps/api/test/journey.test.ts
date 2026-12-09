@@ -1262,3 +1262,99 @@ describe("the phone after a hidden duress PIN", () => {
     expect((await stubFor(duress.journey.id).circleView())?.alert?.reason).toBe("duress");
   });
 });
+
+/** Moves one of the duress close timers to now and runs the alarm. */
+async function passClose(id: string, timer: "closeNoticeAt" | "closeAt") {
+  const stub = stubFor(id);
+  await runInDurableObject(stub, async (_obj: JourneyObject, state) => {
+    const s = await state.storage.get<{ closeNoticeAt: number | null; closeAt: number | null }>("state");
+    expect(s?.[timer]).not.toBeNull();
+    const at = Date.now() - 1;
+
+    // Time moves for both timers, as it would in real time.
+    const moved =
+      timer === "closeAt"
+        ? { closeNoticeAt: s?.closeNoticeAt == null ? null : at, closeAt: at }
+        : { closeNoticeAt: at, closeAt: at + TIMERS.duressCloseNoticeMs };
+
+    await state.storage.put("state", { ...s, ...moved });
+    await state.storage.setAlarm(Date.now());
+  });
+  await runDurableObjectAlarm(stub);
+}
+
+const closeTimers = async (id: string) =>
+  runInDurableObject(stubFor(id), async (_obj: JourneyObject, state) => {
+    const s = await state.storage.get<{ closeNoticeAt?: number | null; closeAt?: number | null }>("state");
+
+    return { closeNoticeAt: s?.closeNoticeAt ?? null, closeAt: s?.closeAt ?? null };
+  });
+
+/** A journey ended with the duress PIN, its alert already sent. */
+async function endedWithDuress() {
+  const started = await startJourney();
+  const link = await linkFor(started.journey.id);
+  expect((await sendUpdate(started.journey.id, started.journeyToken)).status).toBe(200);
+  const before = Date.now();
+  expect((await enter(started.journey.id, "end", DURESS, started.cookie)).status).toBe(204);
+  await flush(started.journey.id);
+
+  return { ...started, link, before };
+}
+
+describe("closing a trip ended with the duress PIN (#55)", () => {
+  it("schedules the close 72 hours out and the circle's notice 12 hours before it", async () => {
+    const { journey, before } = await endedWithDuress();
+    const { closeNoticeAt, closeAt } = await closeTimers(journey.id);
+    expect(closeAt).toBeGreaterThanOrEqual(before + TIMERS.duressCloseMs);
+    expect(closeAt! - closeNoticeAt!).toBe(TIMERS.duressCloseNoticeMs);
+  });
+
+  it("tells the circle before it closes, while their link still works", async () => {
+    const { journey, link } = await endedWithDuress();
+    const before = await messagesSent(journey.id);
+    await passClose(journey.id, "closeNoticeAt");
+
+    expect(await messagesSent(journey.id)).toBe(before + 2);
+    expect(await lastMessage(journey.id)).toContain("12 giờ nữa Cage sẽ đóng chuyến đi");
+    expect((await circleView(link)).status).toBe("alerted");
+  });
+
+  it("closes it: links stop, the location is deleted and D1 records the end", async () => {
+    const { journey, journeyToken, link, cookie } = await endedWithDuress();
+    expect((await sendUpdate(journey.id, journeyToken)).status).toBe(401);
+    await passClose(journey.id, "closeNoticeAt");
+    await passClose(journey.id, "closeAt");
+
+    expect((await openLink(link)).status).toBe(404);
+    expect(await countRows("select count(*) as n from circle_links where journey_id = ?", journey.id)).toBe(0);
+
+    const row = await env.DB.prepare("select status, ended_at as endedAt from journeys where id = ?")
+      .bind(journey.id)
+      .first<{ status: string; endedAt: number | null }>();
+
+    expect(row?.status).toBe("ended");
+    expect(row?.endedAt).not.toBeNull();
+
+    const stored = await runInDurableObject(stubFor(journey.id), async (_obj: JourneyObject, state) =>
+      state.storage.get<{ lastUpdate: LocationUpdate | null; route?: string | null }>("state"),
+    );
+
+    expect(stored?.lastUpdate).toBeNull();
+    expect(await closeTimers(journey.id)).toEqual({ closeNoticeAt: null, closeAt: null });
+    expect((await travellerView(journey.id, cookie)).status).toBe("ended");
+  });
+
+  it("never sends a late notice once the trip has closed", async () => {
+    const { journey } = await endedWithDuress();
+    const before = await messagesSent(journey.id);
+    await passClose(journey.id, "closeAt");
+    expect(await messagesSent(journey.id)).toBe(before);
+  });
+
+  it("schedules nothing when the safe code ends the trip", async () => {
+    const { journey, cookie } = await startJourney();
+    expect((await enter(journey.id, "end", SAFE, cookie)).status).toBe(204);
+    expect(await closeTimers(journey.id)).toEqual({ closeNoticeAt: null, closeAt: null });
+  });
+});

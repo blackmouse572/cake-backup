@@ -168,6 +168,8 @@ export function messageText(message: Message, locale: Locale): string {
       return t("messages.backOnline", { name: message.name, url: message.url });
     case "codes_reset":
       return t("messages.codesReset", { name: message.name });
+    case "closing_soon":
+      return t("messages.closingSoon", { name: message.name, hours: message.hours, url: message.url });
   }
 }
 
