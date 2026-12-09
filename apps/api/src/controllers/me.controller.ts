@@ -2,6 +2,7 @@ import { createDb } from "@cage/db";
 import { failure, ResetCodes, SetCodes, SetName, SetPushToken, SetSettings, SignOut, success } from "@cage/shared";
 import { Hono } from "hono";
 import { requireSession } from "../middleware/require-session";
+import { codePeppersFor } from "../code-peppers";
 import { messageSenderFor } from "../message-sender";
 import { logError } from "../middleware/request-log";
 import { validate } from "../middleware/validate";
@@ -14,8 +15,9 @@ import type { AuthedEnv } from "../types";
 
 const codes = (env: AuthedEnv["Bindings"]) => {
   const db = createDb(env.DB);
+  const peppers = codePeppersFor(env);
 
-  return codesService(db, env.CODE_PEPPER, journeysService(db, env.JOURNEY, env.CODE_PEPPER));
+  return codesService(db, peppers, journeysService(db, env.JOURNEY, peppers));
 };
 
 /**
@@ -38,7 +40,7 @@ async function tellCircleCodesReset(env: AuthedEnv["Bindings"], userId: string):
  */
 async function alertOpenJourneys(env: AuthedEnv["Bindings"], userId: string): Promise<void> {
   try {
-    await journeysService(createDb(env.DB), env.JOURNEY, env.CODE_PEPPER).alertDuress(userId);
+    await journeysService(createDb(env.DB), env.JOURNEY, codePeppersFor(env)).alertDuress(userId);
   } catch (err) {
     logError(err instanceof Error ? err : new Error(String(err)), "me.duress");
   }

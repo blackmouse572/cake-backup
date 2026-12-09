@@ -45,8 +45,12 @@ export interface Bindings {
   MAPS_RATE_LIMIT: RateLimit;
   /** Secret. Signs sessions. */
   BETTER_AUTH_SECRET: string;
-  /** Secret. Keys the safe code and duress PIN hashes; never stored in D1. */
+  /** Secret. Keys the safe code and duress PIN hashes; never stored in D1. See code-peppers.ts. */
   CODE_PEPPER: string;
+  /** The id that hashes made with `CODE_PEPPER` carry. Unset is "1"; change it with the pepper. */
+  CODE_PEPPER_ID?: string;
+  /** Secret, optional. Earlier peppers as a JSON object of id to pepper, so older hashes still match. */
+  CODE_PEPPERS_OLD?: string;
 
   // Zalo ZNS, needed when MESSAGE_SENDER includes zalo.
   /** The Zalo app id (developers.zalo.me), linked to the Official Account. */

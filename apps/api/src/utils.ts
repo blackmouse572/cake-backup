@@ -15,11 +15,29 @@ const toBase64Url = (bytes: ArrayBuffer | Uint8Array) =>
 //
 // A four-digit code has only 10,000 values, so a slow hash alone would not
 // stop anyone holding a copy of the database. Instead each code is an
-// HMAC-SHA256 keyed with a server-side secret (`CODE_PEPPER`, a Worker secret
+// HMAC-SHA256 keyed with a server-side secret (the pepper, a Worker secret
 // that never sits in D1) over a per-code random salt. Without the pepper the
 // stored values are useless; through the API, guesses are rate limited.
+//
+// Each hash names the pepper that made it, so the pepper can be rotated: new
+// hashes use the current one, and older hashes keep matching while their
+// pepper is kept in `CODE_PEPPERS_OLD` (code-peppers.ts, docs/deploy.md).
 
 const SCHEME = "hmac-sha256";
+
+/** The id of the first pepper, and of hashes saved before hashes named one (`hmac-sha256$<salt>$<digest>`). */
+export const FIRST_PEPPER_ID = "1";
+
+/** The pepper new hashes use, and every pepper an older hash may name, by id. */
+export interface CodePeppers {
+  current: { id: string; secret: string };
+  byId: ReadonlyMap<string, string>;
+}
+
+/** One pepper with the first id: for tests and setups that never rotated. */
+export function singlePepper(secret: string): CodePeppers {
+  return { current: { id: FIRST_PEPPER_ID, secret }, byId: new Map([[FIRST_PEPPER_ID, secret]]) };
+}
 
 async function hmac(pepper: string, salt: Uint8Array, code: string): Promise<ArrayBuffer> {
   const key = await crypto.subtle.importKey("raw", enc.encode(pepper), { name: "HMAC", hash: "SHA-256" }, false, [
@@ -39,21 +57,47 @@ function equalDigests(a: ArrayBuffer | Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-/** `hmac-sha256$<salt>$<digest>`, with a fresh random salt each time. */
-export async function hashCode(pepper: string, code: string): Promise<string> {
+/** `hmac-sha256$<pepper id>$<salt>$<digest>`, with the current pepper and a fresh random salt each time. */
+export async function hashCode(peppers: CodePeppers, code: string): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16));
+  const { id, secret } = peppers.current;
 
-  return `${SCHEME}$${toBase64(salt)}$${toBase64(await hmac(pepper, salt, code))}`;
+  return `${SCHEME}$${id}$${toBase64(salt)}$${toBase64(await hmac(secret, salt, code))}`;
 }
 
-/** Same work whether or not the hash matches, or exists at all. */
-export async function matchesHash(pepper: string, code: string, stored: string | null): Promise<boolean> {
-  const [scheme, salt, digest] = (stored ?? "").split("$");
-  const known = scheme === SCHEME && Boolean(salt) && Boolean(digest);
-  const expected = known ? fromBase64(digest!) : new Uint8Array(32);
-  const actual = await hmac(pepper, known ? fromBase64(salt!) : new Uint8Array(16), code);
+function decodeBase64(s: string | undefined): Uint8Array | null {
+  try {
+    return s ? fromBase64(s) : null;
+  } catch {
+    return null;
+  }
+}
 
-  return equalDigests(actual, expected) && known;
+/** The parts of a stored hash. The three-part form predates pepper ids and means the first pepper. */
+function parseHash(stored: string | null): { pepperId: string; salt: Uint8Array; digest: Uint8Array } | null {
+  const [scheme, ...rest] = (stored ?? "").split("$");
+
+  if (scheme !== SCHEME || rest.length < 2 || rest.length > 3) return null;
+
+  const [pepperId, salt, digest] = rest.length === 2 ? [FIRST_PEPPER_ID, ...rest] : rest;
+  const saltBytes = decodeBase64(salt);
+  const digestBytes = decodeBase64(digest);
+
+  return pepperId && saltBytes && digestBytes ? { pepperId, salt: saltBytes, digest: digestBytes } : null;
+}
+
+/**
+ * Same work whether the hash matches or not, is missing or unreadable, or
+ * names a pepper that is no longer kept (which never matches).
+ */
+export async function matchesHash(peppers: CodePeppers, code: string, stored: string | null): Promise<boolean> {
+  const parsed = parseHash(stored);
+  const pepper = parsed ? peppers.byId.get(parsed.pepperId) : undefined;
+  const expected = parsed?.digest ?? new Uint8Array(32);
+  const salt = parsed?.salt ?? new Uint8Array(16);
+  const actual = await hmac(pepper ?? peppers.current.secret, salt, code);
+
+  return equalDigests(actual, expected) && pepper !== undefined;
 }
 
 /** True when two strings are equal, in a time that doesn't depend on where they differ. */

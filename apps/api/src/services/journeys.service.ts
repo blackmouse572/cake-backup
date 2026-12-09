@@ -4,7 +4,7 @@ import type { CodeResult, JourneyObject, UpdateRefused } from "../journey-object
 import { journeysRepository } from "../repositories/journeys.repository";
 import { travellerSettingsRepository } from "../repositories/traveller-settings.repository";
 import { JOURNEY_STARTS } from "../constants";
-import { hashToken, newJourneyToken } from "../utils";
+import { hashToken, newJourneyToken, type CodePeppers } from "../utils";
 import { checkCode } from "./codes.service";
 
 /**
@@ -21,7 +21,7 @@ export type StartResult = StartedJourney | "no_codes" | "too_many";
  * session. Location updates carry the journey token instead (ADR 0002), so a
  * journey never stops because a session expired.
  */
-export function journeysService(db: Db, objects: DurableObjectNamespace<JourneyObject>, pepper: string) {
+export function journeysService(db: Db, objects: DurableObjectNamespace<JourneyObject>, peppers: CodePeppers) {
   const repo = journeysRepository(db);
   const settings = travellerSettingsRepository(db);
   const stub = (id: string) => objects.get(objects.idFromName(id));
@@ -30,7 +30,7 @@ export function journeysService(db: Db, objects: DurableObjectNamespace<JourneyO
   async function check(userId: string, code: string) {
     const row = await settings.find(userId);
 
-    return checkCode(pepper, { safe: row?.safeCodeHash ?? null, duress: row?.duressCodeHash ?? null }, code);
+    return checkCode(peppers, { safe: row?.safeCodeHash ?? null, duress: row?.duressCodeHash ?? null }, code);
   }
 
   /** The journey's object, or null when it doesn't exist or isn't this traveller's: both look the same to the caller. */
