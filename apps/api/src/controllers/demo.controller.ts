@@ -3,6 +3,7 @@ import { DemoMove, failure, success } from "@cage/shared";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { DEMO } from "../constants";
+import { mapsProviderFor } from "../maps-provider";
 import { validate } from "../middleware/validate";
 import { demoAccessService } from "../services/demo-access.service";
 import { demoService } from "../services/demo.service";
@@ -58,6 +59,18 @@ export const demoController = new Hono<AppEnv>()
     const log = await service(c.env).log(c.req.param("id"));
 
     return log ? c.json(success(log)) : c.json(failure("not_found"), 404);
+  })
+  .get("/journeys/:id/route", async (c) => {
+    const result = await service(c.env).route(c.req.param("id"), mapsProviderFor(c.env));
+
+    switch (result) {
+      case "not_found":
+        return c.json(failure(result), 404);
+      case "unavailable":
+        return c.json(failure("maps_unavailable"), 502);
+      default:
+        return c.json(success(result), 200);
+    }
   })
   .post("/journeys/:id/check-in", async (c) => {
     const view = await service(c.env).requestCheckIn(c.req.param("id"));

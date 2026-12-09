@@ -23,25 +23,64 @@ export function metresBetween(a: LatLng, b: LatLng): number {
 }
 
 /**
- * Evenly spaced points from `start` to `end`, turning one corner like a
- * street walk: along the latitude first, then the longitude. The first point
- * is `start` and the last is `end`.
+ * The fake route as the dashboard walks it: `path` is the whole line to draw
+ * (road bends included) and `stops` are the indexes into `path` where the
+ * traveller stands after each step, evenly spaced by distance. The first stop
+ * is the path's start and the last its end.
  */
-export function walkRoute(start: LatLng, end: LatLng, steps: number): LatLng[] {
-  const corner = { lat: end.lat, lng: start.lng };
-  const first = metresBetween(start, corner);
-  const total = first + metresBetween(corner, end);
+export interface DemoWalk {
+  path: LatLng[];
+  stops: number[];
+}
+
+/**
+ * Splits `path` into `steps` equal lengths, adding a point to the path at
+ * every step that falls between two of its points, so the walk follows every
+ * bend of the road and still moves the same distance each step.
+ */
+export function walkAlong(path: LatLng[], steps: number): DemoWalk {
   const count = Math.max(1, Math.round(steps));
+  const total = metresLeft(path, 0);
 
-  return Array.from({ length: count + 1 }, (_, i) => {
-    const along = (total * i) / count;
+  if (path.length < 2 || total === 0) {
+    const only = path[0] ?? { lat: 0, lng: 0 };
 
-    if (total === 0) return { ...end };
+    return { path: [only], stops: Array.from({ length: count + 1 }, () => 0) };
+  }
 
-    if (along <= first) return between(start, corner, first === 0 ? 1 : along / first);
+  const out: LatLng[] = [path[0]!];
+  const stops = [0];
+  let walked = 0;
+  let next = 1;
 
-    return between(corner, end, (along - first) / (total - first));
-  });
+  for (let i = 0; i < path.length - 1; i += 1) {
+    const a = path[i]!;
+    const b = path[i + 1]!;
+    const length = metresBetween(a, b);
+
+    // Every step that ends on this piece of road, before its far end.
+    while (next < count && (total * next) / count < walked + length) {
+      const f = ((total * next) / count - walked) / length;
+      out.push(between(a, b, f));
+      stops.push(out.length - 1);
+      next += 1;
+    }
+
+    out.push(b);
+    walked += length;
+  }
+
+  stops.push(out.length - 1);
+
+  return { path: out, stops };
+}
+
+/**
+ * A walk from `start` to `end` turning one corner like a street walk: along
+ * the latitude first, then the longitude. For when no road route is known.
+ */
+export function walkRoute(start: LatLng, end: LatLng, steps: number): DemoWalk {
+  return walkAlong([start, { lat: end.lat, lng: start.lng }, end], steps);
 }
 
 /** Metres still to walk from point `index` of the route to its end. */

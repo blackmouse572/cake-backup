@@ -5,8 +5,10 @@ import {
   metresBetween,
   metresLeft,
   TIMERS,
+  walkAlong,
   walkRoute,
   type DemoJourneyView,
+  type DemoWalk,
   type DemoMessage,
   type DemoTraveller,
   type LatLng,
@@ -20,7 +22,7 @@ import { Mark } from "../brand";
 import { LiveJourney } from "../components/circle-view";
 import { DemoRouteMap } from "../components/demo-route-map";
 import { LocaleProvider } from "../i18n";
-import { demoControl, demoTravellers, demoTrip, getLocale, type DemoRefusal } from "../server/functions";
+import { demoControl, demoRoute, demoTravellers, demoTrip, getLocale, type DemoRefusal } from "../server/functions";
 
 /** How often the dashboard refreshes, and how often it moves the traveller along the fake route. */
 const TICK_MS = 3_000;
@@ -332,7 +334,7 @@ function Drive({
   const now = useNow();
   const [trip, setTrip] = useState<Trip | null>(null);
   const [gone, setGone] = useState(false);
-  const [route, setRoute] = useState<LatLng[] | null>(null);
+  const [walk, setWalk] = useState<DemoWalk | null>(null);
   const [step, setStep] = useState(0);
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(SPEEDS[1]);
@@ -341,6 +343,8 @@ function Drive({
   // Loads the trip now instead of on the next tick, so the log shows an action's messages straight away.
   const reload = useRef(() => {});
   const battery = useRef(START_BATTERY);
+  // The trip as first loaded: where the fake route starts.
+  const first = useRef<DemoJourneyView | null>(null);
 
   const note = useCallback((text: string) => setLocal((l) => [{ at: Date.now(), text }, ...l]), []);
 
@@ -365,14 +369,8 @@ function Drive({
         if (stop.signal.aborted || mine !== latest) return;
 
         if (!next) return setGone(true);
+        first.current ??= next.journey;
         setTrip(next);
-        // The fake route starts where the phone first reported (or near the destination if it never did).
-        setRoute((known) => {
-          if (known) return known;
-          battery.current = next.journey.lastUpdate?.battery ?? START_BATTERY;
-
-          return walkRoute(next.journey.lastUpdate ?? fallbackStart(next.journey.destination), next.journey.destination, ROUTE_STEPS);
-        });
         timer = setTimeout(load, TICK_MS);
       });
     };
@@ -387,24 +385,43 @@ function Drive({
   }, [demoKey, id]);
 
   const journey = trip?.journey ?? null;
+  const loaded = trip !== null;
+
+  // The fake route follows real roads: the route the phone planned, or one the
+  // maps provider finds. If neither comes, it turns one street corner instead.
+  useEffect(() => {
+    if (!loaded || !first.current) return;
+    const stop = new AbortController();
+    const { destination, lastUpdate } = first.current;
+    battery.current = lastUpdate?.battery ?? START_BATTERY;
+
+    void demoRoute({ data: { key: demoKey, id } })
+      .catch(() => null)
+      .then((road) => {
+        if (stop.signal.aborted) return;
+        setWalk(road ? walkAlong(road.points, ROUTE_STEPS) : walkRoute(lastUpdate ?? fallbackStart(destination), destination, ROUTE_STEPS));
+      });
+
+    return () => stop.abort();
+  }, [loaded, demoKey, id]);
 
   // Walks the traveller along, or holds them where they left the route, every tick.
   const status = journey?.status ?? "active";
   const danger = status === "alerted" || status === "lost_contact";
 
   useEffect(() => {
-    if (!route || status === "ended") return;
+    if (!walk || status === "ended") return;
 
     const timer = setInterval(() => {
-      const next = paused || off ? step : Math.min(step + speed, route.length - 1);
-      const at = off ?? route[next]!;
+      const next = paused || off ? step : Math.min(step + speed, walk.stops.length - 1);
+      const at = off ?? walk.path[walk.stops[next]!]!;
       battery.current = Math.max(0.05, battery.current - BATTERY_DRAIN);
       setStep(next);
       void control({ kind: "move", move: { ...at, battery: battery.current } });
     }, TICK_MS);
 
     return () => clearInterval(timer);
-  }, [route, step, speed, paused, off, status, control]);
+  }, [walk, step, speed, paused, off, status, control]);
 
   if (gone) {
     return (
@@ -423,15 +440,17 @@ function Drive({
     );
   }
 
-  if (!trip || !journey || !route) return <Top title={t("demo.title")}>{null}</Top>;
+  if (!trip || !journey || !walk) return <Top title={t("demo.title")}>{null}</Top>;
 
   const name = journey.travellerName;
-  const toGo = off ? 0 : metresLeft(route, step);
+  // Where on the drawn road the traveller stands.
+  const here = walk.stops[step]!;
+  const toGo = off ? 0 : metresLeft(walk.path, here);
   const heard = Math.max(0, Math.round((trip.now - journey.lastHeardAt) / SECOND_MS));
 
   async function goOff() {
-    if (!route) return;
-    setOff(besideRoute(route, step));
+    if (!walk) return;
+    setOff(besideRoute(walk.path, here));
     note(t("demo.logOff"));
     await control({ kind: "check-in" });
     note(t("demo.logAsk"));
@@ -470,11 +489,11 @@ function Drive({
       <main className="grid">
         <section className="col">
           <Panel icon="route" title={t("demo.route")}>
-            <DemoRouteMap route={route} step={step} off={off} danger={danger} />
+            <DemoRouteMap route={walk.path} step={here} off={off} danger={danger} />
             <div className="row" style={{ marginTop: 12 }}>
               {off ? (
                 <span className="cap bad">
-                  {t("demo.routeOff", { distance: formatDistance(metresBetween(off, route[step]!), locale) })}
+                  {t("demo.routeOff", { distance: formatDistance(metresBetween(off, walk.path[here]!), locale) })}
                 </span>
               ) : (
                 <span className="cap ink">{t("demo.routeFrom", { name, destination: journey.destination.name })}</span>
@@ -490,7 +509,7 @@ function Drive({
               </span>
             </div>
             <div className="prog">
-              <i style={{ width: `${(step / (route.length - 1)) * 100}%` }} />
+              <i style={{ width: `${(step / (walk.stops.length - 1)) * 100}%` }} />
             </div>
             <div className="row" style={{ marginTop: 14 }}>
               <button className="cd-btn cd-btn--secondary cd-btn--md" onClick={() => setPaused((p) => !p)}>

@@ -26,7 +26,7 @@ Journey routes have required sign-in since #5, so opening staging up is a produc
 
 ## Hackathon demo
 
-A separate demo server (`--env demo`, its own D1 `cage-demo`) for showing Cage on stage. The presenter signs in on their own phone with the demo build of the app, sets up their circle and codes, and starts a real trip. The dashboard at `https://cage-web-demo.<account>.workers.dev/demo` (canvas page "Demo dashboard", D1 to D4) then picks that trip and sets its states: it walks the traveller along a fake route instead of the phone's GPS (an emulator's GPS can't move), asks "are you safe?", lets the answer time run out, or makes the phone go quiet. The safe code and the duress PIN are only typed on the phone; the dashboard has no way to send one. The right column is the circle's real page.
+A separate demo server (`--env demo`, its own D1 `cage-demo`) for showing Cage on stage. The presenter signs in on their own phone with the demo build of the app, sets up their circle and codes, and starts a real trip. The dashboard at `https://cage-web-demo.<account>.workers.dev/demo` (canvas page "Demo dashboard", D1 to D4) then picks that trip and sets its states: it walks the traveller along a fake route instead of the phone's GPS (an emulator's GPS can't move), on real roads: the route the phone planned, or else a Goong motorbike route from where the phone last reported (`GET /demo/journeys/:id/route`), asks "are you safe?", lets the answer time run out, or makes the phone go quiet. The safe code and the duress PIN are only typed on the phone; the dashboard has no way to send one. The right column is the circle's real page.
 
 Guards, all in `apps/api/src/controllers/demo.controller.ts` unless noted:
 
@@ -46,6 +46,7 @@ bunx wrangler secret put BETTER_AUTH_SECRET --env demo   # openssl rand -base64 
 bunx wrangler secret put CODE_PEPPER --env demo
 bunx wrangler secret put DEMO_KEY --env demo             # openssl rand -hex 8; the presenter types it
 bunx wrangler secret put DEMO_ACCOUNTS --env demo        # e.g. +84912345678 (optional)
+bunx wrangler secret put GOONG_API_KEY --env demo        # place search on the phone and the dashboard's road route
 cd ../web && bun run deploy:demo                         # prints the dashboard's workers.dev URL
 ```
 

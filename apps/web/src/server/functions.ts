@@ -6,6 +6,7 @@ import {
   DemoJourneyView,
   DemoMessage,
   DemoMove,
+  DemoRoute,
   DemoTraveller,
   ReachedOutcome,
 } from "@cage/shared";
@@ -122,6 +123,15 @@ export const demoTrip = createServerFn({ method: "POST" })
       log: ApiData(z.array(DemoMessage)).parse(await log.json()).data,
       now: Date.now(),
     };
+  });
+
+/** The road to walk the chosen trip along (`GET /demo/journeys/:id/route`), or null if none was found. */
+export const demoRoute = createServerFn({ method: "POST" })
+  .validator(Trip)
+  .handler(async ({ data }): Promise<DemoRoute | null> => {
+    const res = await (await demoApi(data.key)).demo.journeys[":id"].route.$get({ param: { id: data.id } });
+
+    return res.ok ? ApiData(DemoRoute).parse(await res.json()).data : null;
   });
 
 /** One dashboard control on the chosen trip. Returns the API's status (204 when it worked). */

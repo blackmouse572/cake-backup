@@ -1,8 +1,11 @@
-import { CircleJourneyView, DemoJourneyView, DemoMessage, DemoTraveller, JourneyView, StartedJourney } from "@cage/shared";
+import { createDb } from "@cage/db";
+import { CircleJourneyView, DemoJourneyView, DemoMessage, DemoRoute, DemoTraveller, encodePolyline, fallbackStart, JourneyView, metresBetween, StartedJourney } from "@cage/shared";
 import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { app } from "../src/app";
+import { fixedMaps } from "../src/maps/fixed.maps";
+import { demoService } from "../src/services/demo.service";
 import { api, newNumber, readData, readError, send, signIn } from "./helpers";
 
 const KEY = { "x-demo-key": "test-demo-key" };
@@ -23,7 +26,7 @@ const demo = (path: string, method = "GET", body?: Record<string, string | numbe
 const fromIp = (ip: string, key: string) => api("/demo/journeys", { headers: { "x-demo-key": key, "cf-connecting-ip": ip } });
 
 /** A real traveller, signed in on their phone, who starts a trip with one contact in the circle. */
-async function travellerOnTrip(): Promise<StartedJourney & { cookie: string; linkToken: string }> {
+async function travellerOnTrip(route?: string): Promise<StartedJourney & { cookie: string; linkToken: string }> {
   const { cookie } = await signIn();
   expect((await send("/me/codes", "PUT", { safe: SAFE, duress: DURESS }, { cookie })).status).toBe(204);
   expect((await send("/me/name", "PUT", { name: "Jaden" }, { cookie })).status).toBe(204);
@@ -42,6 +45,7 @@ async function travellerOnTrip(): Promise<StartedJourney & { cookie: string; lin
     body: JSON.stringify({
       destination: { name: "Ga Sài Gòn", lat: 10.782, lng: 106.677 },
       expectedArrivalAt: Date.now() + 30 * 60_000,
+      route,
     }),
   });
 
@@ -118,6 +122,45 @@ describe("the hackathon demo dashboard", () => {
     expect(res.status).toBe(200);
     expect((await view(id)).lastUpdate).toMatchObject({ lat: 10.78, lng: 106.68 });
     expect((await view(id)).simulated).toBe(true);
+  });
+
+  it("walks the route the phone planned, so the server's off-route watch agrees", async () => {
+    const planned = [
+      { lat: 10.7745, lng: 106.6702 },
+      { lat: 10.7781, lng: 106.6731 },
+      { lat: 10.782, lng: 106.677 },
+    ];
+
+    const trip = await travellerOnTrip(encodePolyline(planned));
+    const route = await readData(await demo(`/journeys/${trip.journey.id}/route`), DemoRoute);
+    expect(route).toEqual({ points: planned, source: "planned" });
+  });
+
+  it("asks the maps provider for a road route when the phone planned none", async () => {
+    const trip = await travellerOnTrip();
+    const id = trip.journey.id;
+    const destination = { lat: 10.782, lng: 106.677 };
+
+    // The phone never reported: the walk starts near the destination.
+    const before = await readData(await demo(`/journeys/${id}/route`), DemoRoute);
+    expect(before.source).toBe("maps");
+    // Polylines keep five decimals, about a metre.
+    expect(metresBetween(before.points[0]!, fallbackStart(destination))).toBeLessThan(2);
+    expect(before.points.at(-1)).toEqual(destination);
+
+    // Then from wherever the phone last was.
+    expect((await demo(`/journeys/${id}/move`, "POST", { lat: 10.7745, lng: 106.6702, battery: 0.6 })).status).toBe(204);
+    const after = await readData(await demo(`/journeys/${id}/route`), DemoRoute);
+    expect(after.points[0]).toEqual({ lat: 10.7745, lng: 106.6702 });
+  });
+
+  it("answers maps_unavailable when the provider finds no route", async () => {
+    const trip = await travellerOnTrip();
+    const service = demoService(createDb(env.DB), env.JOURNEY, null);
+
+    expect(await service.route(trip.journey.id, { ...fixedMaps, route: async () => "unavailable" })).toBe("unavailable");
+    expect(await service.route(trip.journey.id, { ...fixedMaps, route: async () => null })).toBe("unavailable");
+    expect(await service.route("no-such-journey", fixedMaps)).toBe("not_found");
   });
 
   it("sets the states: check-in, duress (hidden from the phone), safe again", async () => {
