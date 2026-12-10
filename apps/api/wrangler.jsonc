@@ -20,7 +20,8 @@
   },
   // The top level is for `wrangler dev` and tests. Deploy with --env.
   // Secrets (set with `wrangler secret put --env <env>`, or in .dev.vars locally):
-  // BETTER_AUTH_SECRET, CODE_PEPPER. See .dev.vars.example and docs/deploy.md.
+  // BETTER_AUTH_SECRET, CODE_PEPPER (plus CODE_PEPPERS_OLD while rotating it; CODE_PEPPER_ID
+  // is a var, unset is "1"). See .dev.vars.example and docs/deploy.md.
   "vars": {
     "BETTER_AUTH_URL": "http://localhost:8787",
     // The circle's website; circle links are <CIRCLE_WEB_URL>/t/<token>.

@@ -2,7 +2,7 @@ import type { Db } from "@cage/db";
 import { codesProblem, type CodeCheck, type CodeProblem, type ResetCodes, type SetCodes } from "@cage/shared";
 import { CHANGE_CODES, RESET_CODES } from "../constants";
 import { travellerSettingsRepository, type TravellerSettings } from "../repositories/traveller-settings.repository";
-import { hashCode, matchesHash } from "../utils";
+import { hashCode, matchesHash, type CodePeppers } from "../utils";
 
 /**
  * Which code was entered. Both hashes are always computed, so the safe code,
@@ -11,13 +11,13 @@ import { hashCode, matchesHash } from "../utils";
  * "duress" and act on the difference only on the server (ADR 0002).
  */
 export async function checkCode(
-  pepper: string,
+  peppers: CodePeppers,
   hashes: { safe: string | null; duress: string | null },
   code: string,
 ): Promise<CodeCheck> {
   const [safe, duress] = await Promise.all([
-    matchesHash(pepper, code, hashes.safe),
-    matchesHash(pepper, code, hashes.duress),
+    matchesHash(peppers, code, hashes.safe),
+    matchesHash(peppers, code, hashes.duress),
   ]);
 
   return safe ? "safe" : duress ? "duress" : "wrong";
@@ -40,7 +40,7 @@ export interface OpenJourneys {
 }
 
 /** The safe code and duress PIN of one traveller. */
-export function codesService(db: Db, pepper: string, journeys: OpenJourneys) {
+export function codesService(db: Db, peppers: CodePeppers, journeys: OpenJourneys) {
   const settings = travellerSettingsRepository(db);
 
   /**
@@ -59,7 +59,7 @@ export function codesService(db: Db, pepper: string, journeys: OpenJourneys) {
 
     if (failures >= CHANGE_CODES.tries) return "too_many_tries";
 
-    const check = await checkCode(pepper, { safe: row.safeCodeHash, duress: row.duressCodeHash }, code);
+    const check = await checkCode(peppers, { safe: row.safeCodeHash, duress: row.duressCodeHash }, code);
 
     if (check === "wrong") await settings.recordCodeFailure(userId, failures + 1, new Date(now));
 
@@ -70,7 +70,7 @@ export function codesService(db: Db, pepper: string, journeys: OpenJourneys) {
     async check(userId: string, code: string): Promise<CodeCheck> {
       const row = await settings.find(userId);
 
-      return checkCode(pepper, { safe: row?.safeCodeHash ?? null, duress: row?.duressCodeHash ?? null }, code);
+      return checkCode(peppers, { safe: row?.safeCodeHash ?? null, duress: row?.duressCodeHash ?? null }, code);
     },
 
     /**
@@ -117,7 +117,7 @@ export function codesService(db: Db, pepper: string, journeys: OpenJourneys) {
         if (check === "duress") return "duress";
       }
 
-      const [safeCodeHash, duressCodeHash] = await Promise.all([hashCode(pepper, safe), hashCode(pepper, duress)]);
+      const [safeCodeHash, duressCodeHash] = await Promise.all([hashCode(peppers, safe), hashCode(peppers, duress)]);
       await settings.saveCodeHashes(userId, { safeCodeHash, duressCodeHash });
 
       return "ok";
@@ -145,7 +145,7 @@ export function codesService(db: Db, pepper: string, journeys: OpenJourneys) {
 
       if (await journeys.hasOpen(userId)) return "journey_open";
 
-      const [safeCodeHash, duressCodeHash] = await Promise.all([hashCode(pepper, safe), hashCode(pepper, duress)]);
+      const [safeCodeHash, duressCodeHash] = await Promise.all([hashCode(peppers, safe), hashCode(peppers, duress)]);
       await settings.saveCodeHashes(userId, { safeCodeHash, duressCodeHash });
 
       return "ok";

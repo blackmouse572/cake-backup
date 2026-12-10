@@ -94,7 +94,7 @@ Start only after the GitHub credentials are revoked and the Cloudflare secrets a
    bunx wrangler secret put BETTER_AUTH_SECRET --env staging
    bunx wrangler secret put CODE_PEPPER --env staging
    ```
-   Changing `CODE_PEPPER` later makes every stored safe code and duress PIN unusable, so set it once.
+   Every stored safe code and duress PIN names the pepper that made it, so `CODE_PEPPER` can be rotated later without locking anyone out (see "Rotating the code pepper" below).
 
    For real place search and routes ([ADR 0004](adr/0004-maps.md)), add Goong's REST API key from account.goong.io and set `MAPS_PROVIDER` to `"goong"` under `env.staging` in `apps/api/wrangler.jsonc`. Until then staging answers from the few fixed places in `src/maps/fixed.maps.ts`.
    ```sh
@@ -120,12 +120,31 @@ Start only after the GitHub credentials are revoked and the Cloudflare secrets a
 
    **The disguised build** ("Ghi chú+", notes icon; PRD, "Disguise mode") has its own profile: `eas build --profile development-disguise`. Add the EAS variable `DISGUISE_APP_IDENTIFIER` (the bundle id and package name, for example `com.example.notes`) so it installs next to the ordinary build. Pick one that doesn't say "cage": the phone shows it in the app's info. Check the configuration without building: `APP_VARIANT=disguise bunx expo config --type public` in `apps/mobile` should print the name "Ghi chú+" and the notes icons.
 
+## Rotating the code pepper
+
+`CODE_PEPPER` keys the safe code and duress PIN hashes. Each hash starts `hmac-sha256$<pepper id>$`; hashes saved before ids existed have no id and count as pepper `1`. To rotate on one environment, for example staging:
+
+1. Note the current pepper's id: `CODE_PEPPER_ID` under that environment's `vars` in `apps/api/wrangler.jsonc`, or `1` when it isn't set.
+2. Set `CODE_PEPPERS_OLD` to a JSON object holding every pepper still in use by id, the current one included: `bunx wrangler secret put CODE_PEPPERS_OLD --env staging`, then paste `{"1":"<current pepper>"}`.
+3. Set the new pepper with `bunx wrangler secret put CODE_PEPPER --env staging`, and in the same change raise `CODE_PEPPER_ID` (for example to `"2"`) under `env.staging.vars`. Deploy.
+
+New and changed codes now use the new pepper, and codes saved earlier still match. An old code moves to the new pepper only when the traveller changes their codes, so keep the old pepper in `CODE_PEPPERS_OLD` until no hash names it:
+
+```sh
+bunx wrangler d1 execute cage-staging --env staging --remote \
+  --command "SELECT count(*) FROM traveller_settings WHERE safe_code_hash NOT LIKE 'hmac-sha256\$2\$%'"
+```
+
+If a pepper leaked, rotating isn't enough: the hashes made with it can be guessed offline, 10,000 tries per code. Drop it from `CODE_PEPPERS_OLD` straight away. Those travellers' codes then stop matching, so they set new ones through "Quên mã?" after a fresh sign-in code; tell them before you do it.
+
 ## Secrets and variables
 
 | Name | Where | Used by |
 | --- | --- | --- |
 | `BETTER_AUTH_SECRET` | Worker secret on `cage-api-staging` (later `-production`) | sessions |
 | `CODE_PEPPER` | Worker secret, same | safe code and duress PIN hashes |
+| `CODE_PEPPER_ID` | `vars` in `apps/api/wrangler.jsonc`, unset is `1` | the id new hashes carry |
+| `CODE_PEPPERS_OLD` | Worker secret, only while rotating | earlier peppers, so older hashes still match |
 | `GOONG_API_KEY` | Worker secret, same, once `MAPS_PROVIDER` is `"goong"` | place search and routes |
 | `EXPO_ACCESS_TOKEN` | Worker secret, same, only with Expo's enhanced push security on | check-in call pushes |
 | `EXPO_PUBLIC_CF_ACCESS_CLIENT_ID`, `EXPO_PUBLIC_CF_ACCESS_CLIENT_SECRET` | EAS environment `development` | development builds |

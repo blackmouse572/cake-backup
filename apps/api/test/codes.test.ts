@@ -3,12 +3,13 @@ import { Me, StartedJourney } from "@cage/shared";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { checkCode, codesService } from "../src/services/codes.service";
-import { hashCode } from "../src/utils";
+import { codePeppersFor } from "../src/code-peppers";
+import { hashCode, singlePepper, toBase64 } from "../src/utils";
 import { CHANGE_CODES, RESET_CODES } from "../src/constants";
 import type { JourneyObject } from "../src/journey-object";
 import { api, readData, readError, send, signIn, type JsonBody } from "./helpers";
 
-const pepper = "test-pepper";
+const pepper = singlePepper("test-pepper");
 const noJourneys = { hasOpen: async () => false };
 
 describe("checkCode", () => {
@@ -21,12 +22,52 @@ describe("checkCode", () => {
 
   it("never matches without the pepper or without stored codes", async () => {
     const hashes = { safe: await hashCode(pepper, "2580"), duress: await hashCode(pepper, "2591") };
-    expect(await checkCode("another-pepper", hashes, "2580")).toBe("wrong");
+    expect(await checkCode(singlePepper("another-pepper"), hashes, "2580")).toBe("wrong");
     expect(await checkCode(pepper, { safe: null, duress: null }, "2580")).toBe("wrong");
   });
 
   it("salts every hash, so equal codes don't look equal", async () => {
     expect(await hashCode(pepper, "2580")).not.toBe(await hashCode(pepper, "2580"));
+  });
+});
+
+describe("rotating the code pepper", () => {
+  const settings = { CODE_PEPPER: "pepper-two", CODE_PEPPER_ID: "2", CODE_PEPPERS_OLD: '{"1":"test-pepper"}' };
+  const rotated = codePeppersFor({ ...env, ...settings });
+
+  it("names the pepper in every new hash", async () => {
+    expect(await hashCode(pepper, "2580")).toMatch(/^hmac-sha256\$1\$/);
+    expect(await hashCode(rotated, "2580")).toMatch(/^hmac-sha256\$2\$/);
+  });
+
+  it("still matches hashes made with a kept older pepper", async () => {
+    const hashes = { safe: await hashCode(pepper, "2580"), duress: await hashCode(rotated, "2591") };
+    expect(await checkCode(rotated, hashes, "2580")).toBe("safe");
+    expect(await checkCode(rotated, hashes, "2591")).toBe("duress");
+  });
+
+  it("reads hashes saved before they named a pepper as the first pepper", async () => {
+    const [scheme, , salt, digest] = (await hashCode(pepper, "2580")).split("$");
+    const legacy = [scheme, salt, digest].join("$");
+    expect(await checkCode(rotated, { safe: legacy, duress: null }, "2580")).toBe("safe");
+  });
+
+  it("never matches a hash whose pepper was dropped", async () => {
+    const dropped = codePeppersFor({ ...env, CODE_PEPPER: "pepper-two", CODE_PEPPER_ID: "2" });
+    expect(await checkCode(dropped, { safe: await hashCode(pepper, "2580"), duress: null }, "2580")).toBe("wrong");
+  });
+
+  it("refuses broken settings and names the setting, not the pepper", () => {
+    expect(() => codePeppersFor({ ...env, CODE_PEPPERS_OLD: "{not json" })).toThrow(/CODE_PEPPERS_OLD/);
+    expect(() => codePeppersFor({ ...env, ...settings, CODE_PEPPERS_OLD: '{"2":"x"}' })).toThrow(/CODE_PEPPER_ID/);
+    expect(() => codePeppersFor({ ...env, CODE_PEPPERS_OLD: '{"1":"leaked"}', CODE_PEPPER_ID: "a$b" })).toThrow(
+      /^Code pepper settings are invalid: CODE_PEPPER_ID$/,
+    );
+  });
+
+  it("matches nothing for a hash it can't read", async () => {
+    const short = `hmac-sha256$1$${toBase64(new Uint8Array(16))}`;
+    expect(await checkCode(pepper, { safe: short, duress: "plain-text" }, "2580")).toBe("wrong");
   });
 });
 

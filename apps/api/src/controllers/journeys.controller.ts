@@ -1,6 +1,7 @@
 import { createDb } from "@cage/db";
 import { EnterCode, failure, LocationUpdate, StartJourney, success } from "@cage/shared";
 import { Hono, type Context } from "hono";
+import { codePeppersFor } from "../code-peppers";
 import type { CodeResult } from "../journey-object";
 import { requireJourneyToken } from "../middleware/require-journey-token";
 import { requireSession } from "../middleware/require-session";
@@ -8,7 +9,7 @@ import { validate } from "../middleware/validate";
 import { journeysService } from "../services/journeys.service";
 import type { AppEnv, AuthedEnv } from "../types";
 
-const service = (env: AppEnv["Bindings"]) => journeysService(createDb(env.DB), env.JOURNEY, env.CODE_PEPPER);
+const service = (env: AppEnv["Bindings"]) => journeysService(createDb(env.DB), env.JOURNEY, codePeppersFor(env));
 
 /** The answer to a code entered on a journey. The safe code and the duress PIN both get 204. */
 function codeResponse(c: Context<AuthedEnv>, result: CodeResult) {
