@@ -17,7 +17,9 @@ export type CircleNotice =
   | { kind: "alert"; reason: AlertReason; likelyBatteryDied?: boolean; step?: "circle" | "hotline" }
   | { kind: "safe_now" }
   /** Updates resumed after lost contact (#23). */
-  | { kind: "back_online" };
+  | { kind: "back_online" }
+  /** A trip ended with the duress PIN closes in `hours` (#55). */
+  | { kind: "closing_soon"; hours: number };
 
 export interface JourneyRef {
   id: string;
@@ -75,7 +77,9 @@ export function circleMessagesService(db: Db, sender: MessageSender, webUrl: str
             ? { kind: "alert", reason: notice.reason, likelyBatteryDied: notice.likelyBatteryDied, name, url: link.url }
             : notice.kind === "back_online"
               ? { kind: "back_online", name, url: link.url }
-              : { kind: "journey_started", name, destination: notice.destination, arriveAt: notice.arriveAt, url: link.url };
+              : notice.kind === "closing_soon"
+                ? { kind: "closing_soon", name, hours: notice.hours, url: link.url }
+                : { kind: "journey_started", name, destination: notice.destination, arriveAt: notice.arriveAt, url: link.url };
 
         const ok = await sender.send({ to: contact.phone, locale: journey.locale, message });
         sent += ok === "sent" ? 1 : 0;

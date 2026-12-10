@@ -19,6 +19,13 @@ export const TIMERS = {
   circleOpenTimeoutMs: 10 * 60_000,
   /** How long SOS must be held before it raises the alert, so a pocket press can't (PRD, "SOS and fake call"). */
   sosHoldMs: 1_000,
+  /**
+   * A trip ended with the duress PIN stays open for the circle this long,
+   * then the server closes it: links stop and its location is deleted (#55).
+   */
+  duressCloseMs: 72 * 60 * 60_000,
+  /** The circle is told this long before a duress-ended trip closes. */
+  duressCloseNoticeMs: 12 * 60 * 60_000,
 } as const;
 
 /** Battery at or below this, followed by silence, reads as "phone probably died". */

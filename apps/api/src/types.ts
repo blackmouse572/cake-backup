@@ -29,7 +29,9 @@ export type Message =
   /** The phone is heard from again after lost contact (#23, screen 16). */
   | { kind: "back_online"; name: string; url: string }
   /** The traveller reset both codes with "Quên mã?" (#35). Never says which code or the new ones. */
-  | { kind: "codes_reset"; name: string };
+  | { kind: "codes_reset"; name: string }
+  /** A trip ended with the duress PIN closes in `hours` (#55). */
+  | { kind: "closing_soon"; name: string; hours: number; url: string };
 
 export type MessageKind = Message["kind"];
 
