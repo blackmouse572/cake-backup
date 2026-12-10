@@ -193,6 +193,18 @@ export const DemoMove = z.object({
 
 export type DemoMove = z.infer<typeof DemoMove>;
 
+/**
+ * Hackathon demo: the road the dashboard walks the traveller along.
+ * "planned" is the route the phone started the journey with (the one the
+ * server watches); "maps" is one the maps provider found for the demo.
+ */
+export const DemoRoute = z.object({
+  points: z.array(LatLng).min(2),
+  source: z.enum(["planned", "maps"]),
+});
+
+export type DemoRoute = z.infer<typeof DemoRoute>;
+
 /** Hackathon demo: a message the demo would have sent, for the dashboard's log. Nothing is sent. */
 export const DemoMessage = z.object({ to: z.string(), text: z.string(), sentAt: z.number() });
 

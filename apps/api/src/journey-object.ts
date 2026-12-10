@@ -18,6 +18,7 @@ import {
   type CodeCheck,
   type JourneyStatus,
   type JourneyView,
+  type LatLng,
   type LocationUpdate,
   type RouteWatch,
   type ReachedOutcome,
@@ -403,6 +404,20 @@ export class JourneyObject extends DurableObject<Bindings> {
     return view && state
       ? { ...view, shownStatus: state.shownStatus, lastHeardAt: state.lastHeardAt, simulated: state.simulated ?? false }
       : null;
+  }
+
+  /** Demo only: what the dashboard needs to draw its route: the planned one, or where to find one from. */
+  async demoPlan(): Promise<{ route: string | null; from: LatLng | null; to: LatLng } | null> {
+    const state = await this.load();
+
+    if (!state) return null;
+    const { lat, lng } = state.destination;
+
+    return {
+      route: state.route ?? null,
+      from: state.lastUpdate ? { lat: state.lastUpdate.lat, lng: state.lastUpdate.lng } : null,
+      to: { lat, lng },
+    };
   }
 
   /** Demo only: the dashboard puts the traveller here. From now on the phone's GPS is ignored. */

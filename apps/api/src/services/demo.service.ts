@@ -1,7 +1,8 @@
 import type { Db } from "@cage/db";
-import type { DemoJourneyView, DemoMessage, DemoMove, DemoTraveller, JourneyView } from "@cage/shared";
+import { decodePolyline, fallbackStart, type DemoJourneyView, type DemoMessage, type DemoMove, type DemoRoute, type DemoTraveller, type JourneyView } from "@cage/shared";
 import { DEMO } from "../constants";
 import type { JourneyObject } from "../journey-object";
+import type { MapsProvider } from "../types";
 import { circleContactsRepository } from "../repositories/circle-contacts.repository";
 import { demoRepository } from "../repositories/demo.repository";
 import { journeysRepository } from "../repositories/journeys.repository";
@@ -100,6 +101,27 @@ export function demoService(
       await journey.loseContact();
 
       return true;
+    },
+
+    /**
+     * The road the dashboard walks the traveller along: the route the phone
+     * started with, so the server's off-route watch agrees with the walk, or
+     * else a motorbike route from `maps` between where the phone last
+     * reported (or `fallbackStart`) and the destination.
+     */
+    async route(id: string, maps: MapsProvider): Promise<DemoRoute | "not_found" | "unavailable"> {
+      const plan = (await demoJourney(id)) ? await stub(id).demoPlan() : null;
+
+      if (!plan) return "not_found";
+      const planned = plan.route ? decodePolyline(plan.route) : [];
+
+      if (planned.length >= 2) return { points: planned, source: "planned" };
+      const road = await maps.route({ from: plan.from ?? fallbackStart(plan.to), to: plan.to, mode: DEMO.routeMode });
+
+      if (road === null || road === "unavailable") return "unavailable";
+      const points = decodePolyline(road.polyline);
+
+      return points.length >= 2 ? { points, source: "maps" } : "unavailable";
     },
 
     /** Puts the traveller on the dashboard's fake route. */

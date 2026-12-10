@@ -94,7 +94,8 @@
         "CIRCLE_WEB_URL": "https://cage-web-demo.workers.dev",
         "MESSAGE_SENDER": "console",
         "PUSH_SENDER": "expo",
-        "MAPS_PROVIDER": "fixed",
+        // Real place search on the phone, and the dashboard walks real roads. Needs the GOONG_API_KEY secret.
+        "MAPS_PROVIDER": "goong",
         "DEMO_MODE": "on"
       },
       "ratelimits": [{ "name": "MAPS_RATE_LIMIT", "namespace_id": "1003", "simple": { "limit": 60, "period": 60 } }],

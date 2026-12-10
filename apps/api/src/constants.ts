@@ -156,4 +156,6 @@ export const DEMO = {
   lockoutMs: 15 * MINUTE_MS,
   /** The dashboard lists trips that started this long ago or less. */
   listWindowMs: 12 * 60 * MINUTE_MS,
+  /** How the dashboard's road route travels when the phone started without a planned route. */
+  routeMode: "motorbike",
 } as const;
